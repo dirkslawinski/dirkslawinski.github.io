@@ -1,168 +1,115 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>Three.js Stereo Webcam Feed (Duplicated Eye View)</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Three.js Stereo Camera Feed</title>
   <style>
-    body, html {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: #000;
-      font-family: sans-serif;
-    }
-    #start-overlay {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      background: rgba(0, 0, 0, 0.85);
-      color: #fff;
-      z-index: 10;
-      text-align: center;
-      padding: 20px;
-    }
-    button {
-      padding: 14px 28px;
-      font-size: 16px;
-      font-weight: bold;
-      cursor: pointer;
-      border: none;
-      border-radius: 8px;
-      background: #007bff;
-      color: white;
-      margin-top: 16px;
-    }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: sans-serif; }
+    #start-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,.88); color: #fff; z-index: 10; text-align: center; padding: 20px; box-sizing: border-box; }
+    button { padding: 14px 28px; font-size: 16px; font-weight: bold; border: 0; border-radius: 8px; background: #007bff; color: white; margin-top: 16px; }
+    #status { max-width: 90vw; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4; }
+    video { display: none; }
+    canvas { display: block; }
   </style>
-  <!-- Import Map for Three.js ES Modules -->
   <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com"
-      }
-    }
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
   </script>
 </head>
 <body>
-
-  <!-- User interaction is required by browsers to start video/camera streams -->
   <div id="start-overlay">
     <h2>Stereo Camera Feed</h2>
-    <p>Tap below to enable your camera and enter split-screen view.</p>
-    <button id="start-btn">Start Camera</button>
+    <p>Tap below to enable your rear camera and enter split-screen view.</p>
+    <button id="start-btn" type="button" disabled>Loading Three.js...</button>
+    <p id="status" role="status" aria-live="polite"></p>
   </div>
-
-  <!-- Hidden video element to capture the webcam stream -->
-  <video id="webcam" autoplay playsinline muted style="display: none;"></video>
-
+  <video id="webcam" autoplay playsinline muted></video>
   <script type="module">
-    import * as THREE from 'three';
-
-    let scene, mainCamera, stereoCamera, renderer, cube;
     const video = document.getElementById('webcam');
     const overlay = document.getElementById('start-overlay');
     const startBtn = document.getElementById('start-btn');
-
-    // 1. Initialize Three.js Scene & Renderer
-    function initScene() {
+    const status = document.getElementById('status');
+    let THREE, scene, mainCamera, stereoCamera, renderer, cube;
+    function showError(message) {
+      status.textContent = message;
+      overlay.style.display = 'flex';
+      startBtn.disabled = !renderer;
+      startBtn.textContent = 'Retry Camera';
+      console.error(message);
+    }
+    try {
+      THREE = await import('three');
       scene = new THREE.Scene();
-
-      // Main camera (aspect ratio will be managed per-eye by StereoCamera)
-      mainCamera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+      mainCamera = new THREE.PerspectiveCamera(75, (window.innerWidth / 2) / window.innerHeight, 0.1, 1000);
       mainCamera.position.z = 3;
-
-      // StereoCamera setup with eyeSep = 0 to duplicate the exact same view in both eyes
       stereoCamera = new THREE.StereoCamera();
-      stereoCamera.eyeSep = 0;
-
+      stereoCamera.eyeSep = 0; // identical view in both eyes
       renderer = new THREE.WebGLRenderer({ antialias: true });
-      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
       document.body.appendChild(renderer.domElement);
-
-      // Add a sample 3D object floating in front of the duplicated camera feed
-      const geometry = new THREE.BoxGeometry(0.8, 0.8, 0.8);
-      const material = new THREE.MeshNormalMaterial({ wireframe: false });
-      cube = new THREE.Mesh(geometry, material);
+      cube = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), new THREE.MeshNormalMaterial());
       scene.add(cube);
-
       window.addEventListener('resize', onWindowResize);
+      startBtn.disabled = false;
+      startBtn.textContent = 'Start Camera';
+    } catch (err) {
+      showError(`Unable to load Three.js or initialize WebGL: ${err.message}. Check your internet connection, CDN access and browser console.`);
     }
-
-    // 2. Request Webcam Access & Bind to scene.background
     async function startCamera() {
+      if (!renderer) return;
+      startBtn.disabled = true;
+      status.textContent = 'Requesting camera access...';
       try {
+        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Camera API unavailable. Use a trusted HTTPS connection or localhost and a supported browser.');
+        }
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: 'environment', // Prefers rear camera on mobile devices
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false
         });
-
         video.srcObject = stream;
         await video.play();
-
-        // Create VideoTexture and assign directly to scene.background
         const videoTexture = new THREE.VideoTexture(video);
         videoTexture.colorSpace = THREE.SRGBColorSpace;
         videoTexture.minFilter = THREE.LinearFilter;
         videoTexture.magFilter = THREE.LinearFilter;
-        
         scene.background = videoTexture;
-
-        // Hide overlay and start render loop
         overlay.style.display = 'none';
         renderer.setAnimationLoop(animate);
       } catch (err) {
-        console.error('Error accessing camera:', err);
-        alert('Could not access camera. Ensure you are serving over HTTPS or localhost.');
+        if (video.srcObject) {
+          video.srcObject.getTracks().forEach(track => track.stop());
+          video.srcObject = null;
+        }
+        showError(`Camera error (${err.name || 'Error'}): ${err.message}`);
+      } finally {
+        startBtn.disabled = false;
       }
     }
-
-    // 3. Handle Screen Resizing
     function onWindowResize() {
-      mainCamera.aspect = window.innerWidth / window.innerHeight;
+      if (!renderer) return;
+      mainCamera.aspect = (window.innerWidth / 2) / window.innerHeight;
       mainCamera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     }
-
-    // 4. Stereo Render Loop
     function animate() {
-      // Rotate sample 3D cube
       cube.rotation.x += 0.01;
       cube.rotation.y += 0.015;
-
-      // Sync StereoCamera with mainCamera
       mainCamera.updateMatrixWorld();
       stereoCamera.update(mainCamera);
-
       const width = window.innerWidth;
       const height = window.innerHeight;
-      const halfWidth = width / 2;
-
+      const halfWidth = Math.floor(width / 2);
       renderer.setScissorTest(true);
-
-      // Render Left Eye
       renderer.setScissor(0, 0, halfWidth, height);
       renderer.setViewport(0, 0, halfWidth, height);
       renderer.render(scene, stereoCamera.cameraL);
-
-      // Render Right Eye (identical feed + 3D view)
-      renderer.setScissor(halfWidth, 0, halfWidth, height);
-      renderer.setViewport(halfWidth, 0, halfWidth, height);
+      renderer.setScissor(halfWidth, 0, width - halfWidth, height);
+      renderer.setViewport(halfWidth, 0, width - halfWidth, height);
       renderer.render(scene, stereoCamera.cameraR);
-
       renderer.setScissorTest(false);
     }
-
-    initScene();
     startBtn.addEventListener('click', startCamera);
   </script>
 </body>
