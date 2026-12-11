@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Three.js Stereo Webcam Feed (Duplicated Eye View)</title>
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000;
+      font-family: sans-serif;
+    }
+    #start-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.85);
+      color: #fff;
+      z-index: 10;
+      text-align: center;
+      padding: 20px;
+    }
+    button {
+      padding: 14px 28px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      background: #007bff;
+      color: white;
+      margin-top: 16px;
+    }
+  </style>
+  <!-- Import Map for Three.js ES Modules -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://jsdelivr.net"
+      }
+    }
+  </script>
+</head>
+<body>
+
+  <!-- User interaction is required by browsers to start video/camera streams -->
+  <div id="start-overlay">
+    <h2>Stereo Camera Feed</h2>
+    <p>Tap below to enable your camera and enter split-screen view.</p>
+    <button id="start-btn">Start Camera</button>
+  </div>
+
+  <!-- Hidden video element to capture the webcam stream -->
+  <video id="webcam" autoplay playsinline muted style="display: none;"></video>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    let scene, mainCamera, stereoCamera, renderer, cube;
+    const video = document.getElementById('webcam');
+    const overlay = document.getElementById('start-overlay');
+    const startBtn = document.getElementById('start-btn');
+
+    // 1. Initialize Three.js Scene & Renderer
+    function initScene() {
+      scene = new THREE.Scene();
+
+      // Main camera (aspect ratio will be managed per-eye by StereoCamera)
+      mainCamera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+      mainCamera.position.z = 3;
+
+      // StereoCamera setup with eyeSep = 0 to duplicate the exact same view in both eyes
+      stereoCamera = new THREE.StereoCamera();
+      stereoCamera.eyeSep = 0;
+
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      // Add a sample 3D object floating in front of the duplicated camera feed
+      const geometry = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+      const material = new THREE.MeshNormalMaterial({ wireframe: false });
+      cube = new THREE.Mesh(geometry, material);
+      scene.add(cube);
+
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    // 2. Request Webcam Access & Bind to scene.background
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: 'environment', // Prefers rear camera on mobile devices
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+
+        video.srcObject = stream;
+        await video.play();
+
+        // Create VideoTexture and assign directly to scene.background
+        const videoTexture = new THREE.VideoTexture(video);
+        videoTexture.colorSpace = THREE.SRGBColorSpace;
+        videoTexture.minFilter = THREE.LinearFilter;
+        videoTexture.magFilter = THREE.LinearFilter;
+        
+        scene.background = videoTexture;
+
+        // Hide overlay and start render loop
+        overlay.style.display = 'none';
+        renderer.setAnimationLoop(animate);
+      } catch (err) {
+        console.error('Error accessing camera:', err);
+        alert('Could not access camera. Ensure you are serving over HTTPS or localhost.');
+      }
+    }
+
+    // 3. Handle Screen Resizing
+    function onWindowResize() {
+      mainCamera.aspect = window.innerWidth / window.innerHeight;
+      mainCamera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // 4. Stereo Render Loop
+    function animate() {
+      // Rotate sample 3D cube
+      cube.rotation.x += 0.01;
+      cube.rotation.y += 0.015;
+
+      // Sync StereoCamera with mainCamera
+      mainCamera.updateMatrixWorld();
+      stereoCamera.update(mainCamera);
+
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const halfWidth = width / 2;
+
+      renderer.setScissorTest(true);
+
+      // Render Left Eye
+      renderer.setScissor(0, 0, halfWidth, height);
+      renderer.setViewport(0, 0, halfWidth, height);
+      renderer.render(scene, stereoCamera.cameraL);
+
+      // Render Right Eye (identical feed + 3D view)
+      renderer.setScissor(halfWidth, 0, halfWidth, height);
+      renderer.setViewport(halfWidth, 0, halfWidth, height);
+      renderer.render(scene, stereoCamera.cameraR);
+
+      renderer.setScissorTest(false);
+    }
+
+    initScene();
+    startBtn.addEventListener('click', startCamera);
+  </script>
+</body>
+</html>
